@@ -336,9 +336,15 @@
         </div>
                             <style>
   #gamenews-container.minimized {
-    height: auto !important;
-    min-height: unset !important;
-    padding-bottom: 8px;
+    height: fit-content !important;
+    min-height: 0 !important;
+    max-height: fit-content !important;
+    bottom: auto !important;
+    align-self: flex-start !important;
+    padding-bottom: 12px !important;
+  }
+  #gamenews-container.minimized .gamenews-bg {
+    height: 100% !important;
   }
   #gamenews-container.minimized #gn-body {
     display: none !important;
