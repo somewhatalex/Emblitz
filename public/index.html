@@ -186,7 +186,7 @@
                 </div>
                 <div class="gamenews" id="gamenews-container">
                     <div class="gamenews-bg"></div>
-                    <div class="gn-header"><i class="fa fa-newspaper-o"></i> Latest Game News <button id="gn-exit" onclick="hidegamenews()"><i class="fa fa-close"></i></button></div>
+<div class="gn-header"><i class="fa fa-newspaper-o"></i> Latest Game News <button id="gn-minimize" onclick="toggleMinimizeNews()" style="background: none; border: none; color: white; cursor: pointer; margin-right: 6px; font-size: 16px;"><i class="fa fa-minus"></i></button> <button id="gn-exit" onclick="hidegamenews()"><i class="fa fa-close"></i></button></div>
                     <div class="gn-body" id="gn-body">Loading...
                     </div>
                 </div>
@@ -334,5 +334,32 @@
                 <div id="map" style="transform: translate(0px, 0px);"><div id="svg-map-bg" class="svg-map-bg"><div id="mapl2"></div><div id="mapl1"></div><div id="maploading"><div style="font-size: 22px; font-weight: bold; color: #ffffff">Loading...</div></div></div></div>
             </div>
         </div>
+                            <style>
+  #gamenews-container.minimized {
+    height: auto !important;
+    min-height: unset !important;
+    padding-bottom: 8px;
+  }
+  #gamenews-container.minimized #gn-body {
+    display: none !important;
+  }
+</style>
+
+<script>
+  function toggleMinimizeNews() {
+    const container = document.getElementById("gamenews-container");
+    const icon = document.querySelector("#gn-minimize i");
+    
+    container.classList.toggle("minimized");
+    
+    if (container.classList.contains("minimized")) {
+      icon.classList.remove("fa-minus");
+      icon.classList.add("fa-plus");
+    } else {
+      icon.classList.remove("fa-plus");
+      icon.classList.add("fa-minus");
+    }
+  }
+</script>
     </body>
 </html>
