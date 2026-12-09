@@ -334,23 +334,24 @@
                 <div id="map" style="transform: translate(0px, 0px);"><div id="svg-map-bg" class="svg-map-bg"><div id="mapl2"></div><div id="mapl1"></div><div id="maploading"><div style="font-size: 22px; font-weight: bold; color: #ffffff">Loading...</div></div></div></div>
             </div>
         </div>
-                            <style>
+<style>
   #gamenews-container.minimized {
-    height: fit-content !important;
+    height: 45px !important;
     min-height: 0 !important;
-    max-height: fit-content !important;
+    max-height: 45px !important;
+    overflow: hidden !important;
     bottom: auto !important;
     align-self: flex-start !important;
-    padding-bottom: 12px !important;
   }
   #gamenews-container.minimized .gamenews-bg {
-    height: 100% !important;
+    height: 45px !important;
+    min-height: 0 !important;
+    max-height: 45px !important;
   }
   #gamenews-container.minimized #gn-body {
     display: none !important;
   }
 </style>
-
 <script>
   function toggleMinimizeNews() {
     const container = document.getElementById("gamenews-container");
