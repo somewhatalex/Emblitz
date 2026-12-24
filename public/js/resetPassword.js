@@ -92,103 +92,110 @@ async function resetPassword(token) {
     clearResetErrors();
 
     const errors = clientCheckPasswordErrors();
+
     if (errors) return;
 
     const submitButton = document.getElementById("i-submit");
     const backToLoginButton = document.getElementById("backtologin");
     const status = document.getElementById("lg_resetstatus");
+
     const password = document.getElementById("i-password").value;
 
     submitButton.value = "Please wait...";
     submitButton.style.cursor = "no-drop";
-    submitButton.setAttribute("disabled", "disabled");
+    submitButton.disabled = true;
 
-    backToLoginButton.setAttribute("disabled", "disabled");
     backToLoginButton.style.cursor = "no-drop";
+    backToLoginButton.disabled = true;
 
     try {
         const response = await fetch("/auth2", {
             method: "POST",
-            headers: { "Content-Type": "application/json" },
+            headers: {
+                "Content-Type": "application/json"
+            },
             body: JSON.stringify({
                 action: "finishPasswordReset",
-                token: token,
-                password: password
+                token,
+                password
             })
         });
 
         const text = await response.json();
 
-        if (response.status === 429) {
-            submitButton.removeAttribute("disabled");
-            backToLoginButton.removeAttribute("disabled");
-            submitButton.style.cursor = "pointer";
-            backToLoginButton.style.cursor = "pointer";
-            submitButton.value = "Reset Password";
-            alert("You're trying too quickly. Please try again in 5 minutes.");
-            return;
-        }
+        checkAccountResponse(response, text);
 
-        if (text.errors) {
-            submitButton.removeAttribute("disabled");
-            backToLoginButton.removeAttribute("disabled");
-            submitButton.style.cursor = "pointer";
-            backToLoginButton.style.cursor = "pointer";
-            submitButton.value = "Reset Password";
+        // Handle password validation errors
+        if (Array.isArray(text.errors)) {
+            const error = document.getElementById("error-password");
+
+            error.style.display = "inline";
 
             if (text.errors.includes("p1")) {
-                document.getElementById("error-password").style.display = "inline";
-                document.getElementById("error-password").innerText = "password is required";
-            } else if (text.errors.includes("p2")) {
-                document.getElementById("error-password").style.display = "inline";
-                document.getElementById("error-password").innerText = "password must meet requirements";
-            }
-
-            return;
-        }
-
-        if (text.error === "invalid_or_expired") {
-            submitButton.removeAttribute("disabled");
-            backToLoginButton.removeAttribute("disabled");
-            submitButton.style.cursor = "pointer";
-            backToLoginButton.style.cursor = "pointer";
-            submitButton.value = "Reset Password";
-
-            if (status) {
-                status.style.display = "block";
-                status.innerText = "This reset link is invalid or expired.";
+                error.innerText = "password is required";
             } else {
-                alert("This reset link is invalid or expired.");
+                error.innerText = "password must meet requirements";
             }
 
             return;
         }
 
+        // Handle invalid or expired reset tickets
+        if (text.error === "invalid_or_expired") {
+            throw new Error("This reset link is invalid or expired.");
+        }
+
+        // Explicitly require successful completion
+        if (text.ok !== true || text.error) {
+            throw new Error("Password reset failed. Please try again.");
+        }
+
+        // Password reset succeeded
         document.getElementById("mainarea").style.opacity = "0";
+
         setTimeout(function() {
             document.getElementById("mainarea").innerHTML = `
-                <DIV CLASS="homelogo"><IMG CLASS="lg_logo" SRC="./images/logo.png"></DIV>
-                <DIV CLASS="lg_resulttext">Your password has been successfully reset!</DIV>
-                <DIV CLASS="lg_resulttext">Click below to go to Emblitz and log in with your new password.</DIV>
-                <BUTTON STYLE="margin-top: 20px;" CLASS="lg_register jb_green" ONCLICK="window.location='./login'">To Login</BUTTON>
+                <DIV CLASS="homelogo">
+                    <IMG CLASS="lg_logo" SRC="./images/logo.png">
+                </DIV>
+
+                <DIV CLASS="lg_resulttext">
+                    Your password has been successfully reset!
+                </DIV>
+
+                <DIV CLASS="lg_resulttext">
+                    Click below to log in with your new password.
+                </DIV>
+
+                <BUTTON CLASS="lg_register jb_green"
+                    ONCLICK="window.location='./login'">
+                    To Login
+                </BUTTON>
             `;
+
             document.getElementById("mainarea").style.opacity = "1";
         }, 500);
-    } catch (err) {
-        console.error(err);
 
-        submitButton.removeAttribute("disabled");
-        backToLoginButton.removeAttribute("disabled");
-        submitButton.style.cursor = "pointer";
-        backToLoginButton.style.cursor = "pointer";
-        submitButton.value = "Reset Password";
+    } catch (err) {
+        const message =
+            err instanceof TypeError || err instanceof SyntaxError
+                ? "Could not contact the server. Please try again."
+                : err.message;
 
         if (status) {
             status.style.display = "block";
-            status.innerText = "A network error occurred. Please try again.";
+            status.innerText = message;
         } else {
-            alert("A network error occurred. Please try again.");
+            alert(message);
         }
+    } finally {
+        submitButton.disabled = false;
+        backToLoginButton.disabled = false;
+
+        submitButton.style.cursor = "pointer";
+        backToLoginButton.style.cursor = "pointer";
+
+        submitButton.value = "Reset Password";
     }
 }
 

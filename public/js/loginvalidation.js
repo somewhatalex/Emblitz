@@ -102,7 +102,8 @@ function clientCheckPasswordErrors() {
         errors = true;
     }
 
-    if(document.getElementById("i-password").value.length <=8 && document.getElementById("i-password").value.length >= 30) {
+    const length = document.getElementById("i-password").value.length;
+    if (length < 8 || length > 30) {
         document.getElementById("error-password").style.display = "inline";
         document.getElementById("error-password").innerText = "password must meet requirements";
         errors = true;
@@ -140,12 +141,12 @@ function submitRegister() {
         document.getElementsByClassName("lb_form_error")[i].style.display = "none";
     }
 
-    let errors = false;
-
     // Client side error checks for input boxes
-    errors = clientCheckEmailErrors();
-    errors = clientCheckUsernameErrors();
-    errors = clientCheckPasswordErrors();
+    let errors = [
+        clientCheckEmailErrors(),
+        clientCheckUsernameErrors(),
+        clientCheckPasswordErrors()
+    ].some(Boolean);
 
     // No client side errors
     if(!errors) {
@@ -155,7 +156,7 @@ function submitRegister() {
         document.getElementById("backtologin").setAttribute("disabled", "disabled");
         document.getElementById("backtologin").style.cursor = "no-drop";
         fetch("/auth2", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({action: "registeruser", email: document.getElementById("i-email").value, username: document.getElementById("i-username").value, password: document.getElementById("i-password").value})}).then(response => {
-            response.json().then(function(text) {
+            return readFormResponse(response).then(function(text) {
                 if (text.errors) {
                     document.getElementById("i-submit").removeAttribute("disabled");
                     document.getElementById("backtologin").removeAttribute("disabled");
@@ -187,7 +188,7 @@ function submitRegister() {
                         errors = true;
                     } else if(text.errors.includes("u2")) {
                         document.getElementById("error-username").style.display = "inline";
-                        document.getElementById("error-username").innerText = "must be less than 12 characters long";
+                        document.getElementById("error-username").innerText = "must be at most 12 characters long";
                         errors = true;
                     }
 
@@ -202,8 +203,8 @@ function submitRegister() {
                         document.getElementById("error-email").innerText = "email is required";
                         errors = true;
                     } else if(text.errors.includes("e2")) {
-                        document.getElementById("error-username").style.display = "inline";
-                        document.getElementById("error-username").innerText = "please enter a valid email";
+                        document.getElementById("error-email").style.display = "inline";
+                        document.getElementById("error-email").innerText = "please enter a valid email";
                         errors = true;
                     }
 
@@ -222,13 +223,6 @@ function submitRegister() {
                         document.getElementById("error-password").innerText = "password must meet requirements";
                         errors = true;
                     }
-                } else if (text.error == 429) {
-                    document.getElementById("i-submit").removeAttribute("disabled");
-                    document.getElementById("backtologin").removeAttribute("disabled");
-                    document.getElementById("i-submit").style.cursor = "pointer";
-                    document.getElementById("backtologin").style.cursor = "pointer";
-                    document.getElementById("i-submit").value = "Register";
-                    alert("You're trying to make an account too quickly! Please try again in 5 minutes.");
                 } else {
                     // No errors from client or server
                     document.getElementById("mainarea").style.opacity = "0";
@@ -245,8 +239,24 @@ function submitRegister() {
                     }, 500);
                 }
             })
+        }).catch(err => {
+            restoreRegistrationButtons();
+            alert(err instanceof TypeError ? "Could not contact the server." : err.message);
         });
     }
+}
+
+function restoreRegistrationButtons() {
+    const submitButton = document.getElementById("i-submit");
+    const backButton = document.getElementById("backtologin");
+
+    submitButton.removeAttribute("disabled");
+    backButton.removeAttribute("disabled");
+
+    submitButton.style.cursor = "pointer";
+    backButton.style.cursor = "pointer";
+
+    submitButton.value = "Register";
 }
 
 function requestPasswordReset() {
@@ -276,7 +286,7 @@ function requestPasswordReset() {
                 username: document.getElementById("i-username").value
             })
         }).then(response => {
-            response.json().then(function(text) {
+            return readFormResponse(response).then(function(text) {
                 if (text.errors) {
                     document.getElementById("i-submit").removeAttribute("disabled");
                     document.getElementById("backtologin").removeAttribute("disabled");
@@ -298,7 +308,7 @@ function requestPasswordReset() {
                         document.getElementById("error-username").innerText = "must be at least 2 characters long";
                     } else if (text.errors.includes("u2")) {
                         document.getElementById("error-username").style.display = "inline";
-                        document.getElementById("error-username").innerText = "must be less than 12 characters long";
+                        document.getElementById("error-username").innerText = "must be at most 12 characters long";
                     }
 
                     if (text.errors.includes("e1")) {
@@ -309,14 +319,6 @@ function requestPasswordReset() {
                         document.getElementById("error-email").innerText = "please enter a valid email";
                     }
 
-                    return;
-                } else if (response.status === 429 || text.error == 429) {
-                    document.getElementById("i-submit").removeAttribute("disabled");
-                    document.getElementById("backtologin").removeAttribute("disabled");
-                    document.getElementById("i-submit").style.cursor = "pointer";
-                    document.getElementById("backtologin").style.cursor = "pointer";
-                    document.getElementById("i-submit").value = "Request Password Reset";
-                    alert("You're sending password reset requests too quickly! Please try again in 5 minutes.");
                     return;
                 } else {
                     // Generic success message, even if the account doesn't exist
@@ -348,7 +350,7 @@ function requestPasswordReset() {
             document.getElementById("backtologin").style.cursor = "pointer";
             document.getElementById("i-submit").value = "Request Password Reset";
 
-            alert("Something went wrong. Please try again.");
+            alert(err instanceof TypeError ? "Could not contact the server." : err.message);
         });
     }
 }
@@ -378,7 +380,7 @@ function requestUsername() {
                 email: document.getElementById("i-email").value
             })
         }).then(response => {
-            response.json().then(function(text) {
+            return readFormResponse(response).then(function(text) {
                 if (text.errors) {
                     document.getElementById("i-submit").removeAttribute("disabled");
                     document.getElementById("backtologin").removeAttribute("disabled");
@@ -397,13 +399,6 @@ function requestUsername() {
                         document.getElementById("error-email").style.display = "inline";
                         document.getElementById("error-email").innerText = "please enter a valid email";
                     }
-                } else if (text.error == 429) {
-                    document.getElementById("i-submit").removeAttribute("disabled");
-                    document.getElementById("backtologin").removeAttribute("disabled");
-                    document.getElementById("i-submit").style.cursor = "pointer";
-                    document.getElementById("backtologin").style.cursor = "pointer";
-                    document.getElementById("i-submit").value = "Request Username";
-                    alert("You're trying too quickly. Please try again in 5 minutes.");
                 } else {
                     // Generic success message to avoid revealing whether the email exists
                     document.getElementById("mainarea").style.opacity = "0";
@@ -431,38 +426,39 @@ function requestUsername() {
             document.getElementById("backtologin").style.cursor = "pointer";
             document.getElementById("i-submit").value = "Request Username";
 
-            alert("Something went wrong. Please try again.");
+            alert(err instanceof TypeError ? "Could not contact the server." : err.message);
         });
     }
 }
 
 function resendemail() {
-    document.getElementById("i-resendemail").value = "Please wait...";
+    document.getElementById("i-resendemail").textContent = "Please wait...";
     document.getElementById("i-resendemail").style.cursor = "no-drop";
     document.getElementById("i-resendemail").setAttribute("disabled", "disabled");
 
-    fetch("/auth2", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({action: "resendemail"})}).then(response => {
-        response.json().then(function(text) {
-            if(text.email) {
-                document.getElementById("i-resendemail").removeAttribute("disabled");
-                document.getElementById("i-resendemail").style.cursor = "pointer";
-                document.getElementById("i-resendemail").value = "Resend Verification Email";
-                document.getElementById("lg_resendstatus").style.display = "block";
-                document.getElementById("lg_resendstatus").innerText = "Sent a copy of the email to " + text.email + "!";
-            } else if(text.error === "lookup_1") {
-                document.getElementById("i-resendemail").removeAttribute("disabled");
-                document.getElementById("i-resendemail").style.cursor = "pointer";
-                document.getElementById("i-resendemail").value = "Resend Verification Email";
-                document.getElementById("lg_resendstatus").style.display = "block";
-                document.getElementById("lg_resendstatus").innerText = "Error: account doesn't exist or was already verified.";
-            } else {
-                document.getElementById("i-resendemail").removeAttribute("disabled");
-                document.getElementById("i-resendemail").style.cursor = "pointer";
-                document.getElementById("i-resendemail").value = "Resend Verification Email";
-                document.getElementById("lg_resendstatus").style.display = "block";
-                document.getElementById("lg_resendstatus").innerText = "Error: you are not logged in.";
-            }
-        });
+    fetch("/auth2", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({action: "resendemail"})}).then(async response => {
+        const text = await response.json().catch(() => null);
+
+        checkAccountResponse(response, text);
+        if(text.email) {
+            document.getElementById("lg_resendstatus").style.display = "block";
+            document.getElementById("lg_resendstatus").innerText = "Sent a copy of the email to " + text.email + "!";
+        } else if(text.error === "lookup_1") {
+            document.getElementById("lg_resendstatus").style.display = "block";
+            document.getElementById("lg_resendstatus").innerText = "Error: account doesn't exist or was already verified.";
+        } else {
+            document.getElementById("lg_resendstatus").style.display = "block";
+            document.getElementById("lg_resendstatus").innerText = "Error: you are not logged in.";
+        }
+    }).catch(err => {
+        const status = document.getElementById("lg_resendstatus");
+        status.style.display = "block";
+        status.innerText = err instanceof TypeError ? "Could not contact the server." : err.message;
+    }).finally(() => {
+        const button = document.getElementById("i-resendemail");
+        button.disabled = false;
+        button.style.cursor = "pointer";
+        button.textContent = "Resend Verification Email";
     });
 }
 
@@ -492,11 +488,8 @@ function login() {
 
     if(!errors) {
         fetch("/authapi", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({action: "login", username: document.getElementById("login-username").value, password: document.getElementById("login-password").value})}).then(response => {
-            response.json().then(function(text) {
-                if(text.error == 429) {
-                    alert("You're trying to log in too quickly! Please try again in a minute.");
-                    errors = true;
-                }
+            return response.json().catch(() => null).then(function(text) {
+                checkAccountResponse(response, text);
 
                 if(text.error) {
                     if(text.error === "password is incorrect") {
@@ -524,18 +517,20 @@ function login() {
                     }
                 }
 
-                if(!errors) {
-                    window.location.href = "https://www.emblitz.com";
-                    return;
+                if (errors) return;
+                if (!response.ok || text.error || text.errors || typeof text.username !== "string" || !text.username) {
+                    throw new Error("Login failed. Please try again.");
                 }
-
-                document.getElementById("i-loginbtn").removeAttribute("disabled");
-                document.getElementById("i-registerbtn").removeAttribute("disabled");
-                document.getElementById("i-loginbtn").style.cursor = "pointer";
-                document.getElementById("i-registerbtn").style.cursor = "pointer";
-                document.getElementById("i-loginbtn").value = "Login";
-                return;
+                window.location.href = "/";
             });
+        }).catch(err => {
+            alert(err instanceof TypeError ? "Could not contact the server." : err.message);
+        }).finally(() => {
+            document.getElementById("i-loginbtn").disabled = false;
+            document.getElementById("i-registerbtn").disabled = false;
+            document.getElementById("i-loginbtn").style.cursor = "pointer";
+            document.getElementById("i-registerbtn").style.cursor = "pointer";
+            document.getElementById("i-loginbtn").value = "Login";
         });
     } else {
         document.getElementById("i-loginbtn").removeAttribute("disabled");

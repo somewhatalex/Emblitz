@@ -1,5 +1,16 @@
+if(process.env.PRODUCTION !== "yes") {
+    console.log("Running in development environment!");
+    require("dotenv").config();
+} else {
+    console.log("Running in production environment!");
+}
+
 const express = require("express");
 const app = express();
+if (process.env.PRODUCTION === "yes") {
+    app.set("trust proxy", 1);
+}
+
 const httpserver = require("http").createServer();
 const WebSocket = require("ws");
 const wss = new WebSocket.Server({server: httpserver, path: "/ws"});
@@ -22,6 +33,7 @@ const { response } = require("express");
 const colorData = require("./scripts/colorData.js");
 const badwords = require("bad-words");
 const emblitzBot = require("./scripts/bot.js");
+const limitHashes = require("./scripts/hashLimiter");
 const configs = require("./configs.json");
 /*Don't do it yourself, instead, be lazy and find a package that does it for you.
     -Sun Tzu, The Art of War
@@ -29,13 +41,6 @@ Update 7/27/22: passport.js creates a lot of hosting compatibility issues
 and requires a separate db so I'll have to ignore this advice just for this
 one time.
 */
-
-if(process.env.PRODUCTION !== "yes") {
-    console.log("Running in development environment!");
-    require("dotenv").config();
-} else {
-    console.log("Running in production environment!");
-}
 
 //-- configs --
 const authsecret = process.env.AUTHSECRET;
@@ -100,29 +105,49 @@ if(process.env.PRODUCTION === "yes") {
 }
 
 const pool = new Pool(dbcredentials);
-pool.connect(function(err) {
-    if (err) console.log(err);
+module.exports.db = pool;
 
-    //export db configs
-    module.exports.db = pool;
-
-    console.log("Connected to database!");
-    auth.initDB().then(function() {
-        console.log("Finished initializing database");
-        console.log("--- Server launched, begin logging. ---")
-
-        setInterval(function() {
-                auth.processAccountDeletionTickets();
-                auth.deleteExpiredTickets();
-        }, configs.accountManagement.deleteUnusedAccountsInterval);
-        
-        if(configs.accountManagement.forceEmailVerification) {
-            setInterval(function() {
-                auth.deleteUnusedAccounts();
-            }, configs.accountManagement.deleteUnusedAccountsInterval);
-        }
-    });
+pool.on("error", err => {
+    console.error("Idle database client failed", err.code || err.name);
 });
+
+async function start() {
+    await auth.initDB();
+
+    // Run the migration separately when requested
+    if (process.argv[2] === "--migrate-accounts") {
+        await auth.upgradeLegacyAccountsToV2();
+        await pool.end();
+        return;
+    }
+
+    // Prevent startup if legacy accounts still exist
+    const pending = await pool.query(`
+        SELECT 1 FROM users
+        WHERE account_version IS NULL
+            OR account_version < 2
+        LIMIT 1
+    `);
+
+    if (pending.rowCount) {
+        throw new Error("Pending legacy accounts");
+    }
+
+    const settings = configs.accountManagement;
+
+    setInterval(() => {
+        auth.processAccountDeletionTickets();
+        auth.deleteExpiredTickets();
+
+        if (settings.forceEmailVerification) {
+            auth.deleteUnusedAccounts();
+        }
+    }, settings.deleteUnusedAccountsInterval);
+
+    httpserver.listen(port, () => {
+        console.log("Server started on port " + port);
+    });
+}
 
 //--MAILER--
 var mailTransport = null;
@@ -209,6 +234,54 @@ const mailApiLimiter = rateLimit({
 	standardHeaders: true,
 	legacyHeaders: false
 });
+
+// TODO: Add hash, login, and/or registration rate limiter
+app.use(bodyParser.urlencoded({
+    extended: true
+}));
+app.use(bodyParser.json());
+app.use(cookieParser());
+
+// Rate limit operations which use Argon2id
+app.post("/authapi", limitHashes("login"));
+
+app.post("/auth2", limitHashes(
+    "registeruser",
+    "finishPasswordReset"
+));
+
+function accountError(res, error) {
+    if (res.headersSent)
+        return;
+
+    if (error?.code === "23505") {
+        /*if (error.constraint === "users_username_ci_uq") {
+            return res.status(409).json({
+                errors: ["u3"]
+            });
+        }*/
+
+        if (error.constraint === "users_email_lookup_uq") {
+            return res.status(409).json({
+                errors: ["e3"]
+            });
+        }
+    }
+
+    if (error?.code === "ARGON2_BUSY") {
+        res.set("Retry-After", "3");
+
+        return res.status(503).json({
+            error: "busy"
+        });
+    }
+
+    console.error("Account operation failed");
+
+    return res.status(500).json({
+        error: "server_1"
+    });
+}
 
 app.set("view engine", "html");
 app.engine("html", require("ejs").renderFile);
@@ -498,8 +571,44 @@ app.get("/resetPassword", async function(req, res) {
     }
 });
 
-app.get("/activateAccountDeletion", async function(req, res) {
-    const rawToken = String(req.query.token || "");
+const publicOrigin = process.env.PUBLIC_ORIGIN || (process.env.PRODUCTION === "yes" ? "https://www.emblitz.com" : "http://" + (process.env.HOSTNAME || "localhost") + ":" + port);
+
+if (!/^https?:\/\//.test(publicOrigin) ||
+    new URL(publicOrigin).origin !== publicOrigin ||
+    (process.env.PRODUCTION === "yes" &&
+        !publicOrigin.startsWith("https://"))) {
+    throw new Error("Invalid PUBLIC_ORIGIN");
+}
+
+// Display the confirmation page
+app.get("/activateAccountDeletion", (req, res) => {
+    const token = req.query.token;
+
+    if (typeof token !== "string" || !/^[a-f0-9]{64}$/.test(token)) {
+        return res.status(400).render("verify", {
+            result: "Invalid deletion link."
+        });
+    }
+
+    return res.render("activateAccountDeletion", {
+        token
+    });
+});
+
+// Actually activate the deletion ticket
+app.post("/activateAccountDeletion", async (req, res) => {
+    if (req.headers.origin !== publicOrigin ||
+        !req.is("application/x-www-form-urlencoded")) {
+        return res.sendStatus(403);
+    }
+
+    const rawToken = req.body?.token;
+
+    if (typeof rawToken !== "string" || !/^[a-f0-9]{64}$/.test(rawToken)) {
+        return res.status(400).render("verify", {
+            result: "Invalid deletion link."
+        });
+    }
 
     try {
         const activationResult = await auth.activateAccountDeletionTicket(rawToken);
@@ -595,6 +704,9 @@ app.get("/settings", (req, res) => {
         }).catch(function() {
             res.redirect("./login");
         })
+    } else {
+        // Redirect users who are not logged in to the login page
+        return res.redirect("/login");
     }
 });
 
@@ -629,87 +741,84 @@ app.get("/user/*", (req, res) => {
     });
 });
 
-app.get("/verify", (req, res) => {
-    let gettoken = req.query.token;
-    let outputresult = ``;
-    jwt.verify(gettoken, authsecret, function(err, decoded) {
-	console.log(err);
-        //invalid token
-        if(err || decoded.iss != "dr. defario's grandson samuel") {
-            outputresult = `Oops... an error occured. Your link might've expired or broke; try getting another verification email. Sorry about that.  <A CLASS="lg_register pushdown jb_green" STYLE="display: block; margin: auto; margin-top: 30px; text-decoration: none" HREF="https://www.emblitz.com">Back to Emblitz</A>`
-            res.render("verify", {
-                result: outputresult
-            });
+app.get("/verify", async (req, res) => {
+    const token = req.query.token;
 
-            return;
+    function invalidToken() {
+        return res.status(400).render("verify", {
+            result: "Invalid, expired, or previously used verification link."
+        });
+    }
+
+    if (typeof token !== "string" || !token) {
+        return invalidToken();
+    }
+
+    let decoded;
+
+    try {
+        decoded = jwt.verify(token, process.env.AUTHSECRET, {
+            algorithms: ["HS256"],
+            issuer: "dr. defario's grandson samuel"
+        });
+    } catch (err) {
+        return invalidToken();
+    }
+
+    if (
+        decoded.purpose !== "verify-email" ||
+        typeof decoded.publickey !== "string" ||
+        typeof decoded.lookup !== "string" ||
+        !/^[a-f0-9]{64}$/i.test(decoded.lookup) ||
+        !Number.isInteger(decoded.exp)
+    ) {
+        return invalidToken();
+    }
+
+    const publickey = decoded.publickey;
+    const email_hash = decoded.lookup;
+
+    try {
+        const result = await pool.query(`
+            UPDATE users
+            SET verified = 'true'
+            WHERE publickey = $1
+                AND email_lookup_hash = $2
+                AND verified = 'false'
+            RETURNING username, publickey
+        `, [publickey, email_hash]);
+
+        if (result.rows.length !== 1) {
+            return invalidToken();
         }
 
-        pool.query(`SELECT * FROM users WHERE publickey=$1 AND email=$2 AND verified=$3`, [decoded.data[0].publickey, decoded.data[0].email, false], function(err, result) {
-            // Ensure a database entry matches the requested link metadata
-            if(err || result.rows.length == 0) {
-                outputresult = `Oops... an error occured. Your link might've expired, been used, or broke; try getting another verification email. Sorry about that. <A CLASS="lg_register pushdown jb_green" STYLE="display: block; margin: auto; margin-top: 30px; text-decoration: none" HREF="https://www.emblitz.com">Back to Emblitz</A>`;
-                res.render("verify", {
-                    result: outputresult
-                });
-            } else {
-                let getusername = result.rows[0].username;
+        auth.awardBadge(publickey, "verifiedaccount")
+            .catch(() => {
+                console.error("Failed to award verification badge");
+            });
 
-                //
-                pool.query(`UPDATE users SET verified=$1 WHERE publickey=$2 AND email=$3`, [true, decoded.data[0].publickey, decoded.data[0].email], function(err, result) {
-                    auth.awardBadge(decoded.data[0].publickey, "verifiedaccount");
-                    
-                    let outputresult = `Thanks for verifying your account! You can now login through the login page using your username and password. Enjoy the game!<DIV STYLE="display: block; margin-top: 20px;">Your username: <B>${getusername}</B></DIV><A CLASS="lg_register pushdown jb_green" STYLE="display: block; margin: auto; margin-top: 30px; text-decoration: none" HREF="https://emblitz.com">To Emblitz!</A>`;
-                    res.render("verify", {
-                        result: outputresult
-                    });
-                });
-            }
+        return res.render("verify", {
+            result: `
+                Thanks for verifying your account!
+                You can now log in through the login page.
+                <A CLASS="lg_register pushdown jb_green"
+                   HREF="/login">
+                    Login
+                </A>
+            `
         });
-    });
+    } catch (err) {
+        console.error("Account verification failed");
+
+        return res.status(500).render("verify", {
+            result: "An error occurred. Please try again later."
+        });
+    }
 });
 
 app.post("/verify", (req, res) => {
     res.json({"error": "please use GET"});
 });
-
-/*app.get("/resetPassword", (req, res) => {
-    let gettoken = req.query.token;
-    let outputresult = ``;
-
-    // Verify the corresponding token
-    jwt.verify(gettoken, authsecret, function(err, decoded) {
-	console.log(err);
-        //invalid token
-        if(err || decoded.iss != "dr. defario's grandson samuel") {
-            outputresult = `Oops... an error occured. Your link might've expired or broke; try getting another verification email. Sorry about that.  <A CLASS="lg_register pushdown jb_green" STYLE="display: block; margin: auto; margin-top: 30px; text-decoration: none" HREF="https://www.emblitz.com">Back to Emblitz</A>`
-            res.render("verify", {
-                result: outputresult
-            });
-
-            return;
-        }
-
-        pool.query(`SELECT * FROM users WHERE publickey=$1 AND email=$2 AND verified=$3`, [decoded.data[0].publickey, decoded.data[0].email, false], function(err, result) {
-            // Ensure a database entry matches the requested link metadata
-            if(err || result.rows.length == 0) {
-                outputresult = `Oops... an error occured. Your link might've expired, been used, or broke; try getting another verification email. Sorry about that. <A CLASS="lg_register pushdown jb_green" STYLE="display: block; margin: auto; margin-top: 30px; text-decoration: none" HREF="https://www.emblitz.com">Back to Emblitz</A>`;
-                res.render("verify", {
-                    result: outputresult
-                });
-            } else {
-                let getusername = result.rows[0].username;
-
-                //
-                pool.query(`UPDATE users SET verified=$1 WHERE publickey=$2 AND email=$3`, [true, decoded.data[0].publickey, decoded.data[0].email], function(err, result) {
-                    let outputresult = `Your password has successfully been reset! You can now login through the login page using your username and new password. Enjoy the game!<DIV STYLE="display: block; margin-top: 20px;">Your username: <B>${getusername}</B></DIV><A CLASS="lg_register pushdown jb_green" STYLE="display: block; margin: auto; margin-top: 30px; text-decoration: none" HREF="https://emblitz.com">To Emblitz!</A>`;
-                    res.render("verify", {
-                        result: outputresult
-                    });
-                });
-            }
-        });
-    });
-});*/
 
 // id = roomid
 function getroommap(id) {
@@ -730,12 +839,8 @@ app.post("/auth2", async (req, res) => {
             return res.status(400).json({ error: "invalid_input" });
         }
 
-        let emailformatted = req.body.email.match(
-            /^(([^<>()[\]\\.,;:\s@\"]+(\.[^<>()[\]\\.,;:\s@\"]+)*)|(\".+\"))@((\[[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\])|(([a-zA-Z\-0-9]+\.)+[a-zA-Z]{2,}))$/
-        );
-        let usernameformatted = req.body.username.match(
-            /^[a-zA-Z0-9_]+$/
-        );
+        let emailformatted = req.body.email.match(/^(([^<>()[\]\\.,;:\s@\"]+(\.[^<>()[\]\\.,;:\s@\"]+)*)|(\".+\"))@((\[[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\])|(([a-zA-Z\-0-9]+\.)+[a-zA-Z]{2,}))$/);
+        let usernameformatted = req.body.username.match(/^[a-zA-Z0-9_]+$/);
 
         let wordtofilter = req.body.username.replace(/_/g, "");
         let containsbadwords = badWordsFilter.isProfane(wordtofilter);
@@ -754,14 +859,14 @@ app.post("/auth2", async (req, res) => {
         // Check for email validity
         if(!req.body.email) {
             errors.push("e1");
-        } else if(!emailformatted) {
+        } else if(!emailformatted || Buffer.byteLength(req.body.email, "utf8") > 254) {
             errors.push("e2");
         }
 
         // Check for password validity
         if(!req.body.password) {
             errors.push("p1")
-        } else if(req.body.password.length < 8 || req.body.password.length > 30) {
+        } else if (password.length < 8 || password.length > 30 || !/[A-Z]/.test(password) || !/[a-z]/.test(password) || !/[0-9]/.test(password)) {
             errors.push("p2");
         }
 
@@ -791,13 +896,13 @@ app.post("/auth2", async (req, res) => {
                     html: ` <BODY STYLE="background: #121212; padding-top: 45px; padding-bottom: 45px; width: 100%;">
                                 <DIV STYLE="width: calc(100% - 40px); max-width: 700px; margin: auto; background: #303030; margin: auto; padding: 20px;">
                                     <IMG SRC="https://www.emblitz.com/images/logo.png" STYLE="width: 100%; max-width: 350px;">
-                                    <DIV STYLE="margin-top: 10px; color: #ffffff; font-size: 18px; font-family: sans-serif; margin-left: 8px;"><DIV STYLE="display: block; margin-bottom: 5px;">Dear ${req.body.username},</DIV>Thanks for registering for an Emblitz account! Please verify your email first to finish setting up your account by clicking the button below. This email is valid for the next 10 minutes. Please note that unverified accounts will be deleted after an hour. If you didn't make this request, simply ignore this email.<A HREF="www.emblitz.com/verify?token=${tokens[1]}" TARGET="_blank" STYLE="display: block; margin-top: 30px; margin-bottom: 30px; -webkit-appearance: none; -moz-appearance: none; appearance: none; border: none; border-radius: 10px; font-size: 18px; padding: 10px; width: 120px; text-align: center; text-decoration: none; color: #ffffff; background: #00b00f; cursor: pointer">Verify Email</A>Thanks,<BR>-The Emblitz Team<DIV STYLE="margin-top: 60px;">&copy; Emblitz</DIV></DIV>
+                                    <DIV STYLE="margin-top: 10px; color: #ffffff; font-size: 18px; font-family: sans-serif; margin-left: 8px;"><DIV STYLE="display: block; margin-bottom: 5px;">Dear ${req.body.username},</DIV>Thanks for registering for an Emblitz account! Please verify your email first to finish setting up your account by clicking the button below. This email is valid for the next 10 minutes. Please note that unverified accounts will be deleted after an hour. If you didn't make this request, simply ignore this email.<A HREF="https://www.emblitz.com/verify?token=${tokens[1]}" TARGET="_blank" STYLE="display: block; margin-top: 30px; margin-bottom: 30px; -webkit-appearance: none; -moz-appearance: none; appearance: none; border: none; border-radius: 10px; font-size: 18px; padding: 10px; width: 120px; text-align: center; text-decoration: none; color: #ffffff; background: #00b00f; cursor: pointer">Verify Email</A>Thanks,<BR>-The Emblitz Team<DIV STYLE="margin-top: 60px;">&copy; Emblitz</DIV></DIV>
                                 </DIV>
                             </BODY>              
                             `
                 };
                 
-                                mailTransport.sendMail(mail).then(function() {
+                mailTransport.sendMail(mail).then(function() {
                     dev_emails++;
                 }).catch(function(error) {
                     console.error("Registration verification email failed:", error);
@@ -813,14 +918,13 @@ app.post("/auth2", async (req, res) => {
                 return res.json({"ok": true});
             });
         }).catch(function(error) {
-            console.error("Account registration failed:", error);
-            return res.status(500).json({"error": "server_1"});
+            return accountError(res, error);
         });
     } else if(req.body.action === "resendemail") {
         let uuid = req.cookies.uuid;
         
         if(uuid) {
-            return auth.verifyUUID(uuid).then(function(data) {
+            return auth.verifySessionToken(uuid).then(function(data) {
                 var mail = {
                     from: "'Emblitz Team' <emblitz@emblitz.com>",
                     to: data[0],
@@ -828,7 +932,7 @@ app.post("/auth2", async (req, res) => {
                     html: ` <BODY STYLE="background: #121212; padding-top: 45px; padding-bottom: 45px; width: 100%;">
                                 <DIV STYLE="width: calc(100% - 40px); max-width: 700px; margin: auto; background: #303030; margin: auto; padding: 20px;">
                                     <IMG SRC="https://www.emblitz.com/images/logo.png" STYLE="width: 100%; max-width: 350px;">
-                                    <DIV STYLE="margin-top: 10px; color: #ffffff; font-size: 18px; font-family: sans-serif; margin-left: 8px;"><DIV STYLE="display: block; margin-bottom: 5px;">Dear ${data[1]},</DIV>Thanks for registering for an Emblitz account! Please verify your email first to finish setting up your account by clicking the button below. This email is valid for the next 10 minutes. Please note that unverified accounts will be deleted after an hour. If you didn't make this request, simply ignore this email.<A HREF="www.emblitz.com/verify?token=${data[2]}" TARGET="_blank" STYLE="display: block; margin-top: 30px; margin-bottom: 30px; -webkit-appearance: none; -moz-appearance: none; appearance: none; border: none; border-radius: 10px; font-size: 18px; padding: 10px; width: 120px; text-align: center; text-decoration: none; color: #ffffff; background: #00b00f; cursor: pointer">Verify Email</A>Thanks,<BR>-The Emblitz Team<DIV STYLE="margin-top: 60px;">&copy; Emblitz</DIV></DIV>
+                                    <DIV STYLE="margin-top: 10px; color: #ffffff; font-size: 18px; font-family: sans-serif; margin-left: 8px;"><DIV STYLE="display: block; margin-bottom: 5px;">Dear ${data[1]},</DIV>Thanks for registering for an Emblitz account! Please verify your email first to finish setting up your account by clicking the button below. This email is valid for the next 10 minutes. Please note that unverified accounts will be deleted after an hour. If you didn't make this request, simply ignore this email.<A HREF="https://www.emblitz.com/verify?token=${data[2]}" TARGET="_blank" STYLE="display: block; margin-top: 30px; margin-bottom: 30px; -webkit-appearance: none; -moz-appearance: none; appearance: none; border: none; border-radius: 10px; font-size: 18px; padding: 10px; width: 120px; text-align: center; text-decoration: none; color: #ffffff; background: #00b00f; cursor: pointer">Verify Email</A>Thanks,<BR>-The Emblitz Team<DIV STYLE="margin-top: 60px;">&copy; Emblitz</DIV></DIV>
                                 </DIV>
                             </BODY>              
                             `
@@ -937,6 +1041,12 @@ app.post("/auth2", async (req, res) => {
             // Get email + username BEFORE the ticket is consumed and deleted
             const resetUser = await auth.getPasswordResetTicketUserInfo(token);
 
+            if (!resetUser) {
+                return res.json({
+                    error: "invalid_or_expired"
+                });
+            }
+
             const ok = await auth.finishPasswordReset(token, password);
 
             if (!ok) {
@@ -980,8 +1090,7 @@ app.post("/auth2", async (req, res) => {
                 });
             }
         } catch (err) {
-            console.error(err);
-            res.status(500).json({ error: "server_1" });
+            return accountError(res, err);
         }
 
         return;
@@ -989,7 +1098,7 @@ app.post("/auth2", async (req, res) => {
         let errors = [];
 
         const { username, email, password } = req.body ?? {};
-        if (typeof username !== "string" || typeof email !== "string" || typeof password !== "string") {
+        if (typeof email !== "string") {
             return res.status(400).json({ error: "invalid_input" });
         }
         
@@ -1066,7 +1175,7 @@ app.post("/auth2", async (req, res) => {
 
             const rawToken = await auth.createAccountDeletionTicket(user.publickey);
 
-            const activateLink = `https://www.emblitz.com/activateAccountDeletion?token=${encodeURIComponent(rawToken)}`;
+           const activateLink = `${publicOrigin}/activateAccountDeletion?token=${encodeURIComponent(rawToken)}`;
 
             const mail = {
                 from: "'Emblitz Team' <emblitz@emblitz.com>",
@@ -1162,7 +1271,7 @@ app.post("/authapi", async (req, res) => {
                     res.cookie("uuid", userdata.token, { expires: new Date(Date.now() + (30*24*3600000))});
                     res.json({
                         "username": userdata.username,
-                        "email": userdata.email,
+                        //"email": userdata.email,
                         "wins": userdata.wins,
                         "losses": userdata.losses,
                         "medals": userdata.medals,
@@ -1207,7 +1316,10 @@ app.post("/authapi", async (req, res) => {
                         });
                     }
                 }).catch(function(error) {
-                    res.json({"error": error});
+                    if (error === "password is incorrect")
+                        return res.json({ error });
+
+                    return accountError(res, error);
                 });
             } else if(!req.body.username && req.body.password) {
                 res.json({"error": "missing username"});
@@ -1310,7 +1422,7 @@ app.post("/api", (req, res) => {
             auth.getUserInfo(getuuid).then(function(userdata) {
                 res.json({
                     "username": userdata.username,
-                    "email": userdata.email,
+                    //"email": userdata.email,
                     "wins": userdata.wins,
                     "losses": userdata.losses,
                     "medals": userdata.medals,
@@ -1560,9 +1672,9 @@ function joinroom(map, createroom) {
     }
 }
 
-httpserver.listen(port, function() {
+/*httpserver.listen(port, function() {
     console.log("Server started on port " + port);
-});
+});*/
 
 //send json message to all members in a room w/o request
 function sendRoomMsg(roomid, message) {
@@ -1915,4 +2027,15 @@ process.on("uncaughtException", function(error) {
     if(process.env.ERROR_LOGGING === "true") {
         console.log(error.stack);
     }
+});
+
+start().catch(async err => {
+    console.error(
+        "Startup failed",
+        err.code || err.message,
+        err.constraint || ""
+    );
+
+    process.exitCode = 1;
+    await pool.end();
 });

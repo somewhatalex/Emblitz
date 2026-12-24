@@ -21,6 +21,10 @@ HOSTNAME=[name here]
 SERVERPORT=[port number here]
 PRODUCTION=[yes/no]
 AUTHSECRET=[your auth secret]
+PASSWORD_PEPPER=[64 hex characters]
+EMAIL_AES_CRYPT_KEY=[64 hex characters]
+EMAIL_LOOKUP_KEY=[64 hex characters]
+DATABASE_URL=[db host locally or connection URL in production]
 DATABASE_URL=[db url]
 DATABASE_USER=[db username]
 DATABASE_PASSWORD=[db password]
@@ -33,10 +37,7 @@ ADS_ENABLED=[true/false]
 ERROR_LOGGING=[true/false]
 ```
 
-Install the required npm packages with this command:
-```
-npm i body-parser cookie-parser ejs express express-ws http jsonwebtoken path websocket ws events compression pg dotenv express-rate-limit nodemailer password-hash bad-words
-```
+Install the dependencies from the project root with `npm ci`. If the project has no `package-lock.json`, use `npm install`.
 
 ___
 
