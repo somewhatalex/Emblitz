@@ -255,11 +255,11 @@ function accountError(res, error) {
         return;
 
     if (error?.code === "23505") {
-        /*if (error.constraint === "users_username_ci_uq") {
+        if (error.constraint === "users_username_ci_uq") {
             return res.status(409).json({
                 errors: ["u3"]
             });
-        }*/
+        }
 
         if (error.constraint === "users_email_lookup_uq") {
             return res.status(409).json({
