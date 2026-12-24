@@ -49,10 +49,38 @@ function randomnumber(min, max) {
     return Math.floor(Math.random() * (max - min + 1)) + min;
 }
 
+function validateAccountKeys() {
+    const names = [
+        "PASSWORD_PEPPER",
+        "EMAIL_AES_CRYPT_KEY",
+        "EMAIL_LOOKUP_KEY"
+    ];
+
+    const keys = names.map(name => {
+        const value = process.env[name];
+
+        if (typeof value !== "string" || !/^[a-f0-9]{64}$/i.test(value)) {
+            throw new Error(`Invalid ${name}`);
+        }
+
+        return value.toLowerCase();
+    });
+
+    if (new Set(keys).size !== keys.length) {
+        throw new Error("Cryptographic keys must be unique");
+    }
+
+    if (!process.env.AUTHSECRET?.trim()) {
+        throw new Error("Missing AUTHSECRET");
+    }
+}
+
 async function initDB() {
+    validateAccountKeys();
+
     await app.db.query(`
         CREATE TABLE IF NOT EXISTS users (
-            token VARCHAR(255),
+            token VARCHAR(255) NOT NULL,
             wins INT,
             losses INT,
             medals INT,
@@ -61,10 +89,13 @@ async function initDB() {
             tournamentprogress VARCHAR(1000),
             verified VARCHAR(5),
             timecreated VARCHAR(255),
-            username VARCHAR(255),
-            email VARCHAR(1500),
-            password VARCHAR(1500),
-            publickey VARCHAR(255),
+            username VARCHAR(255) NOT NULL,
+            account_version INT NOT NULL DEFAULT 3,
+            password VARCHAR(1500) NOT NULL,
+            password_salt VARCHAR(64) NOT NULL,
+            email_encrypted VARCHAR(1000) NOT NULL,
+            email_lookup_hash VARCHAR(100) NOT NULL,
+            publickey VARCHAR(255) NOT NULL,
             playercolor VARCHAR(100),
             playersettings VARCHAR(10000),
             metadata VARCHAR(10000),
@@ -94,11 +125,8 @@ async function initDB() {
             delete_account_at BIGINT
         );
 
-        ALTER TABLE users
-            ADD COLUMN IF NOT EXISTS account_version INT DEFAULT 1,
-            ADD COLUMN IF NOT EXISTS password_salt VARCHAR(64),
-            ADD COLUMN IF NOT EXISTS email_encrypted VARCHAR(1000),
-            ADD COLUMN IF NOT EXISTS email_lookup_hash VARCHAR(100);
+        CREATE UNIQUE INDEX IF NOT EXISTS users_username_ci_uq
+            ON users (LOWER(username));
 
         CREATE UNIQUE INDEX IF NOT EXISTS users_email_lookup_uq
             ON users (email_lookup_hash);
