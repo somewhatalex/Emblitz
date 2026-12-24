@@ -24,6 +24,7 @@
         </script>
 
         <link rel="icon" href="./images/icon.png">
+        <SCRIPT TYPE="text/javascript" SRC="./js/accountRequest.js"></SCRIPT>
         <SCRIPT TYPE="text/javascript" SRC="./js/loginvalidation.js"></SCRIPT>
     </HEAD>
     <BODY>
@@ -67,7 +68,7 @@
                         <FORM CLASS="lg_container" ID="form-register" ONSUBMIT="return false" METHOD="POST">
                             <DIV CLASS="lg_headertext"><B>Register</B> for free to unlock more game features and battle players from all over the world! It only takes about 30 seconds and all your info is kept private and encrypted.</DIV>
                             <DIV CLASS="lg_container_title"><I CLASS="fa fa-envelope"></I> Email <SPAN CLASS="lb_form_error" ID="error-email"></SPAN></DIV>
-                            <INPUT CLASS="lg_input" ID="i-email" NAME="email" MAXLENGTH="1500" TYPE="email" PLACEHOLDER="Email...">
+                            <INPUT CLASS="lg_input" ID="i-email" NAME="email" MAXLENGTH="254" TYPE="email" PLACEHOLDER="Email...">
                             <DIV CLASS="lg_container_title"><I CLASS="fa fa-user"></I> Username <SPAN CLASS="lb_form_error" ID="error-username"></SPAN></DIV>
                             <INPUT CLASS="lg_input" ID="i-username" NAME="username" TYPE="name" MAXLENGTH="12" PLACEHOLDER="Username...">
                             <DIV CLASS="lg_container_title"><I CLASS="fa fa-lock"></I> Password <SPAN CLASS="lb_form_error" ID="error-password"></SPAN></DIV>
@@ -129,7 +130,7 @@
                             <DIV CLASS="lg_container_title"><I CLASS="fa fa-user"></I> Username <SPAN CLASS="lb_form_error" ID="error-username"></SPAN></DIV>
                             <INPUT CLASS="lg_input" ID="i-username" NAME="username" TYPE="name" MAXLENGTH="12" PLACEHOLDER="Username...">
                             <DIV CLASS="lg_container_title"><I CLASS="fa fa-envelope"></I> Email <SPAN CLASS="lb_form_error" ID="error-email"></SPAN></DIV>
-                            <INPUT CLASS="lg_input" ID="i-email" NAME="email" MAXLENGTH="1500" TYPE="email" PLACEHOLDER="Email...">
+                            <INPUT CLASS="lg_input" ID="i-email" NAME="email" MAXLENGTH="254" TYPE="email" PLACEHOLDER="Email...">
                             <DIV CLASS="lg_divider"></DIV>
                             <INPUT CLASS="lg_submit pushdown jb_green" ID="i-submit" TYPE="Submit" ONCLICK="requestPasswordReset()" VALUE="Request Password Reset">
                         </FORM>
@@ -148,7 +149,7 @@
                         <FORM CLASS="lg_container" ID="form-register" ONSUBMIT="return false" METHOD="POST">
                             <DIV CLASS="lg_headertext"><B>Reset your password</B> by entering your username and email address linked to your account. Then follow the instructions provided via email to reset your Emblitz account password.</DIV>
                             <DIV CLASS="lg_container_title"><I CLASS="fa fa-envelope"></I> Email <SPAN CLASS="lb_form_error" ID="error-email"></SPAN></DIV>
-                            <INPUT CLASS="lg_input" ID="i-email" NAME="email" MAXLENGTH="1500" TYPE="email" PLACEHOLDER="Email...">
+                            <INPUT CLASS="lg_input" ID="i-email" NAME="email" MAXLENGTH="254" TYPE="email" PLACEHOLDER="Email...">
                             <DIV CLASS="lg_container_title"><I CLASS="fa fa-user"></I> Username <SPAN CLASS="lb_form_error" ID="error-username"></SPAN></DIV>
                             <INPUT CLASS="lg_input" ID="i-username" NAME="username" TYPE="name" MAXLENGTH="12" PLACEHOLDER="Username...">
                             <DIV CLASS="lg_divider"></DIV>
@@ -169,7 +170,7 @@
                         <FORM CLASS="lg_container" ID="form-register" ONSUBMIT="return false" METHOD="POST">
                             <DIV CLASS="lg_headertext"><B>Request your username</B> via email by entering the email linked to your Emblitz account below. You can also change your username via the settings page once you are logged in.</DIV>
                             <DIV CLASS="lg_container_title"><I CLASS="fa fa-envelope"></I> Email <SPAN CLASS="lb_form_error" ID="error-email"></SPAN></DIV>
-                            <INPUT CLASS="lg_input" ID="i-email" NAME="email" MAXLENGTH="1500" TYPE="email" PLACEHOLDER="Email...">
+                            <INPUT CLASS="lg_input" ID="i-email" NAME="email" MAXLENGTH="254" TYPE="email" PLACEHOLDER="Email...">
                             <INPUT CLASS="lg_submit pushdown jb_green" ID="i-submit" TYPE="Submit" ONCLICK="requestUsername()" VALUE="Request Username">
                         </FORM>
                         <DIV CLASS="lg_register_text">Remember your username?</DIV>
